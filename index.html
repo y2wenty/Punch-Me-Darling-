@@ -1,0 +1,767 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Punch Me, Darling!</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #111;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+        }
+        #gameContainer {
+            position: relative;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            width: 100vw;
+            height: 100vh;
+            max-width: 450px;
+            max-height: 800px;
+            background-color: #FFDE4D;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            background-color: #FFDE4D;
+        }
+        #goalInputScreen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(255, 255, 255, 0.98);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 10;
+            box-sizing: border-box;
+            padding: 20px;
+        }
+        .hidden {
+            display: none !important;
+        }
+        #goalInputScreen h2 {
+            font-size: 24px;
+            color: #111;
+            margin-bottom: 20px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            text-align: center;
+        }
+        #goalInput {
+            padding: 15px;
+            font-size: 24px;
+            width: 60%;
+            text-align: center;
+            border: 3px solid #ff4757;
+            border-radius: 12px;
+            margin-bottom: 25px;
+            outline: none;
+            background: white;
+        }
+        #submitGoalBtn {
+            padding: 15px 40px;
+            font-size: 20px;
+            background: #ff4757;
+            color: white;
+            border: none;
+            border-radius: 12px;
+            cursor: pointer;
+            font-weight: bold;
+            box-shadow: 0 4px 10px rgba(255, 71, 87, 0.4);
+        }
+    </style>
+</head>
+<body>
+
+<div id="gameContainer">
+    <canvas id="gameCanvas" width="450" height="750"></canvas>
+    
+    <div id="goalInputScreen" class="hidden">
+        <h2>Enter Your Winning Goal</h2>
+        <input type="number" id="goalInput" pattern="[0-9]*" inputmode="numeric" min="1" max="999" value="10">
+        <button id="submitGoalBtn">START MATCH</button>
+    </div>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const goalScreen = document.getElementById('goalInputScreen');
+const goalInput = document.getElementById('goalInput');
+const submitGoalBtn = document.getElementById('submitGoalBtn');
+
+// --- IMAGE PRELOADING ---
+const imgIdle = new Image();
+imgIdle.src = "https://files.catbox.moe/u3ts7l.png";
+
+const imgHit = new Image();
+imgHit.src = "https://files.catbox.moe/cbx3j4.png";
+
+// Game over assets preloading
+const gameOverImages = [];
+const imgUrls = [
+    "https://files.catbox.moe/g5eqzs.png",
+    "https://files.catbox.moe/ufq99r.png",
+    "https://files.catbox.moe/71qbe1.png"
+];
+imgUrls.forEach(url => {
+    let img = new Image();
+    img.src = url;
+    gameOverImages.push(img);
+});
+
+// --- OPTIMIZED AUDIO PRELOADING ---
+let audioCtx = null;
+let isMusicPlaying = false;
+
+const bgMusic = new Audio();
+bgMusic.src = "https://files.catbox.moe/hm3rtv.mp3";
+bgMusic.loop = true;
+bgMusic.volume = 0.5;
+bgMusic.preload = "auto"; 
+// -------------------------
+
+let gameState = 'MENU';
+let settings = { sound: true, music: true };
+let highScores = [];
+let score = 0;
+let targetGoal = 10;
+let lives = 3;
+let difficulty = 'pro';
+let shakeTimer = 0;
+let randomLoseImages = []; 
+
+let stickman = {
+    x: 225,
+    y: 530,
+    baseY: 530,
+    headRadius: 40,
+    state: 'standing',
+    timer: 0,
+    sitUpProgress: 0,
+    nextActionTimer: 80,
+    isHitVisual: false,
+    hitVisualTimer: 0
+};
+
+let punchGlove = { x: 0, y: 0, active: false, timer: 0, maxTime: 6 };
+
+const buttons = {
+    menu: [
+        { id: 'play', text: 'PLAY', x: 100, y: 320, w: 250, h: 55, color: '#ff4757', textColor: '#ffffff' },
+        { id: 'scores', text: 'SCORE HISTORY', x: 75, y: 400, w: 300, h: 55, color: '#ffffff', textColor: '#111111' },
+        { id: 'settings', text: 'SETTINGS', x: 100, y: 480, w: 250, h: 55, color: '#ffffff', textColor: '#111111' }
+    ],
+    difficulty: [
+        { id: 'noob', text: 'NOOB (Easy)', x: 100, y: 300, w: 250, h: 55, color: '#ffffff', textColor: '#2ed573' },
+        { id: 'pro', text: 'PRO (Medium)', x: 100, y: 380, w: 250, h: 55, color: '#ffffff', textColor: '#ffa502' },
+        { id: 'hacker', text: 'HACKER (Rage)', x: 100, y: 460, w: 250, h: 55, color: '#ff4757', textColor: '#ffffff' },
+        { id: 'diff_back', text: 'BACK', x: 175, y: 560, w: 100, h: 45, color: '#111111', textColor: '#ffffff' }
+    ],
+    backOnly: [
+        { id: 'back', text: 'BACK', x: 175, y: 600, w: 100, h: 45, color: '#111111', textColor: '#ffffff' }
+    ]
+};
+
+function initAudio() {
+    if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (audioCtx.state === 'suspended') {
+        audioCtx.resume();
+    }
+    manageMusicPlayback();
+}
+
+function manageMusicPlayback() {
+    if (settings.music) {
+        if (!isMusicPlaying) {
+            bgMusic.play().then(() => {
+                isMusicPlaying = true;
+            }).catch(err => {
+                console.log("Awaiting touch interaction mapping...");
+            });
+        }
+    } else {
+        bgMusic.pause();
+        isMusicPlaying = false;
+    }
+}
+
+function playSound(type) {
+    if (!settings.sound) return;
+    initAudio();
+    
+    if (type === 'boo') {
+        const frequencies = [200, 150, 120];
+        frequencies.forEach((freq, idx) => {
+            let osc = audioCtx.createOscillator();
+            let gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            
+            osc.type = idx === 0 ? 'sawtooth' : 'triangle';
+            osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            osc.frequency.linearRampToValueAtTime(freq - 40, audioCtx.currentTime + 1.2);
+            
+            gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 1.2);
+            
+            osc.start();
+            osc.stop(audioCtx.currentTime + 1.2);
+        });
+        return;
+    }
+
+    let osc = audioCtx.createOscillator();
+    let gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    
+    if (type === 'hit') {
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(160, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(40, audioCtx.currentTime + 0.12);
+        gain.gain.setValueAtTime(0.6, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.12);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.12);
+    } else if (type === 'miss') {
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(350, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(100, audioCtx.currentTime + 0.18);
+        gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.18);
+        osc.start();
+        osc.stop(audioCtx.currentTime + 0.18);
+    }
+}
+
+document.getElementById('gameContainer').addEventListener('click', initAudio, { once: false });
+document.getElementById('gameContainer').addEventListener('touchstart', initAudio, { once: false });
+
+function generateRandomLoseImages() {
+    randomLoseImages = [];
+    const totalImages = Math.floor(Math.random() * 4) + 6;
+    for (let i = 0; i < totalImages; i++) {
+        let size = Math.floor(Math.random() * 40) + 70; 
+        let rx = Math.floor(Math.random() * (canvas.width - size));
+        let ry = Math.floor(Math.random() * (canvas.height - size));
+        let imgObj = gameOverImages[Math.floor(Math.random() * gameOverImages.length)];
+        randomLoseImages.push({ img: imgObj, x: rx, y: ry, size: size });
+    }
+}
+
+function handleInteraction(clientX, clientY) {
+    if (gameState === 'GOAL_INPUT') return;
+
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    
+    const mx = (clientX - rect.left) * scaleX;
+    const my = (clientY - rect.top) * scaleY;
+
+    if (gameState === 'MENU') {
+        handleButtonGroupClick(buttons.menu, mx, my);
+    } else if (gameState === 'DIFFICULTY') {
+        handleButtonGroupClick(buttons.difficulty, mx, my);
+    } else if (gameState === 'SCORES' || gameState === 'GAMEOVER' || gameState === 'VICTORY') {
+        handleButtonGroupClick(buttons.backOnly, mx, my);
+    } else if (gameState === 'SETTINGS') {
+        if (mx >= 75 && mx <= 375 && my >= 300 && my <= 355) {
+            settings.music = !settings.music;
+            manageMusicPlayback();
+            playSound('hit');
+        }
+        if (mx >= 75 && mx <= 375 && my >= 380 && my <= 435) {
+            settings.sound = !settings.sound;
+            playSound('hit');
+        }
+        handleButtonGroupClick(buttons.backOnly, mx, my);
+    } else if (gameState === 'PLAYING') {
+        triggerPunch(mx, my);
+    }
+}
+
+canvas.addEventListener('touchstart', function(e) {
+    if (gameState !== 'GOAL_INPUT') {
+        e.preventDefault();
+    }
+    if(e.touches.length > 0) {
+        handleInteraction(e.touches[0].clientX, e.touches[0].clientY);
+    }
+}, { passive: false });
+
+canvas.addEventListener('mousedown', function(e) {
+    handleInteraction(e.clientX, e.clientY);
+});
+
+function handleButtonGroupClick(btnGroup, mx, my) {
+    for (let btn of btnGroup) {
+        if (mx >= btn.x && mx <= btn.x + btn.w && my >= btn.y && my <= btn.y + btn.h) {
+            playSound('hit');
+            executeButtonAction(btn.id);
+            break;
+        }
+    }
+}
+
+function executeButtonAction(id) {
+    if (id === 'play') gameState = 'DIFFICULTY';
+    else if (id === 'scores') gameState = 'SCORES';
+    else if (id === 'settings') gameState = 'SETTINGS';
+    else if (id === 'back' || id === 'diff_back') gameState = 'MENU';
+    else if (id === 'noob' || id === 'pro' || id === 'hacker') {
+        difficulty = id;
+        gameState = 'GOAL_INPUT';
+        goalScreen.classList.remove('hidden');
+    }
+}
+
+submitGoalBtn.addEventListener('click', () => {
+    processGoalInput();
+});
+
+function processGoalInput() {
+    let val = parseInt(goalInput.value);
+    if (isNaN(val) || val < 1) val = 10;
+    targetGoal = val;
+    goalScreen.classList.add('hidden');
+    startGameLoop();
+}
+
+function startGameLoop() {
+    score = 0;
+    lives = 3;
+    stickman.state = 'standing';
+    stickman.sitUpProgress = 0;
+    stickman.nextActionTimer = 40;
+    stickman.isHitVisual = false;
+    stickman.hitVisualTimer = 0;
+    gameState = 'PLAYING';
+}
+
+function triggerPunch(mx, my) {
+    if (punchGlove.active) return;
+
+    punchGlove.x = mx;
+    punchGlove.y = my;
+    punchGlove.active = true;
+    punchGlove.timer = 0;
+
+    let currentHeadY = stickman.y - 110 + (stickman.sitUpProgress * 80); 
+    let dist = Math.hypot(mx - stickman.x, my - currentHeadY);
+
+    if (dist <= stickman.headRadius && stickman.sitUpProgress < 0.25) {
+        score++;
+        shakeTimer = 5;
+        stickman.isHitVisual = true; 
+        stickman.hitVisualTimer = 8; 
+        playSound('hit');
+        if (score >= targetGoal) {
+            highScores.push(`Won! Hit ${score}/${targetGoal} (${difficulty.toUpperCase()})`);
+            gameState = 'VICTORY';
+        }
+    } else {
+        lives--;
+        playSound('miss');
+        if (lives <= 0) {
+            highScores.push(`Lost! Hit ${score}/${targetGoal} (${difficulty.toUpperCase()})`);
+            generateRandomLoseImages();
+            playSound('boo');
+            gameState = 'GAMEOVER';
+        }
+    }
+}
+
+function update() {
+    if (gameState !== 'PLAYING') return;
+
+    if (punchGlove.active) {
+        punchGlove.timer++;
+        if (punchGlove.timer >= punchGlove.maxTime) punchGlove.active = false;
+    }
+
+    if (shakeTimer > 0) shakeTimer--;
+
+    if (stickman.isHitVisual) {
+        stickman.hitVisualTimer--;
+        if (stickman.hitVisualTimer <= 0) {
+            stickman.isHitVisual = false;
+        }
+    }
+
+    let duckSpeed = 0.18;
+    let riseSpeed = 0.10;
+    let downDuration = 20;
+    let actionInterval = 60;
+    let duckChance = 0.55;
+
+    if (difficulty === 'noob') {
+        duckSpeed = 0.08; riseSpeed = 0.05; downDuration = 12; actionInterval = 110; duckChance = 0.4;
+    } else if (difficulty === 'pro') {
+        duckSpeed = 0.32; 
+        riseSpeed = 0.16; 
+        downDuration = 25; 
+        actionInterval = 35;
+        duckChance = 0.68;
+    } else if (difficulty === 'hacker') {
+        duckSpeed = 0.65; 
+        riseSpeed = 0.35; 
+        downDuration = 35; 
+        actionInterval = 12; 
+        duckChance = 0.88;
+    }
+
+    stickman.nextActionTimer--;
+    if (stickman.state === 'standing' && stickman.nextActionTimer <= 0) {
+        if (Math.random() < duckChance) {
+            stickman.state = 'ducking';
+        } else {
+            stickman.nextActionTimer = difficulty === 'hacker' ? 3 : actionInterval / 2;
+        }
+    }
+
+    if (stickman.state === 'ducking') {
+        stickman.sitUpProgress += duckSpeed;
+        if (stickman.sitUpProgress >= 1) {
+            stickman.sitUpProgress = 1;
+            stickman.state = 'down';
+            stickman.timer = difficulty === 'hacker' ? (Math.random() * 40 + 20) : downDuration;
+        }
+    } else if (stickman.state === 'down') {
+        stickman.timer--;
+        if (stickman.timer <= 0) {
+            stickman.state = 'rising';
+        }
+    } else if (stickman.state === 'rising') {
+        stickman.sitUpProgress -= riseSpeed;
+        if (stickman.sitUpProgress <= 0) {
+            stickman.sitUpProgress = 0;
+            stickman.state = 'standing';
+            stickman.nextActionTimer = difficulty === 'hacker' ? Math.random() * 8 + 2 : Math.random() * actionInterval + 10;
+        }
+    }
+}
+
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    
+    ctx.save();
+    if (shakeTimer > 0 && gameState === 'PLAYING') {
+        let dx = (Math.random() - 0.5) * 7;
+        let dy = (Math.random() - 0.5) * 7;
+        ctx.translate(dx, dy);
+    }
+
+    ctx.fillStyle = '#FFDE4D'; 
+    ctx.fillRect(0,0, canvas.width, canvas.height);
+
+    if (gameState === 'MENU') {
+        drawTitle("PUNCH ME,\nDARLING!");
+        drawButtons(buttons.menu);
+    } 
+    else if (gameState === 'DIFFICULTY') {
+        drawTitle("DIFFICULTY");
+        drawButtons(buttons.difficulty);
+    } 
+    else if (gameState === 'SCORES') {
+        drawTitle("PAST SCORES");
+        
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(50, 240, 350, 280);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#111';
+        ctx.strokeRect(50, 240, 350, 280);
+
+        ctx.fillStyle = '#111111';
+        ctx.font = 'bold 16px sans-serif';
+        if (highScores.length === 0) {
+            ctx.textAlign = 'center';
+            ctx.fillText("No matches played yet!", 225, 380);
+            ctx.textAlign = 'left';
+        } else {
+            let displayList = highScores.slice(-5).reverse();
+            displayList.forEach((s, idx) => {
+                ctx.fillText(`• ${s}`, 65, 290 + (idx * 42));
+            });
+        }
+        drawButtons(buttons.backOnly);
+    } 
+    else if (gameState === 'SETTINGS') {
+        drawTitle("SETTINGS");
+        
+        ctx.fillStyle = settings.music ? '#2ed573' : '#ff4757';
+        ctx.fillRect(75, 300, 300, 55);
+        ctx.strokeStyle = '#111';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(75, 300, 300, 55);
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 18px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(`MUSIC: ${settings.music ? "ON" : "OFF"}`, 225, 333);
+
+        ctx.fillStyle = settings.sound ? '#2ed573' : '#ff4757';
+        ctx.fillRect(75, 380, 300, 55);
+        ctx.strokeRect(75, 380, 300, 55);
+        ctx.fillStyle = '#fff';
+        ctx.fillText(`SOUND FX: ${settings.sound ? "ON" : "OFF"}`, 225, 413);
+        ctx.textAlign = 'left';
+
+        drawButtons(buttons.backOnly);
+    } 
+    else if (gameState === 'PLAYING') {
+        drawGameplayUI();
+        drawStickman();
+        drawPunchGlove();
+    } 
+    else if (gameState === 'GAMEOVER') {
+        ctx.fillStyle = 'rgba(0,0,0,0.85)';
+        ctx.fillRect(0,0, canvas.width, canvas.height);
+
+        randomLoseImages.forEach(item => {
+            if (item.img.complete) {
+                ctx.drawImage(item.img, item.x, item.y, item.size, item.size);
+            }
+        });
+
+        ctx.fillStyle = '#ff4757';
+        ctx.font = 'bold 44px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText("GAME OVER", 225, 300);
+        ctx.fillStyle = '#fff';
+        ctx.font = '20px sans-serif';
+        ctx.fillText(`Final Score: ${score} / ${targetGoal}`, 225, 370);
+        ctx.textAlign = 'left';
+        drawButtons(buttons.backOnly);
+    } 
+    else if (gameState === 'VICTORY') {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+        ctx.fillRect(0,0, canvas.width, canvas.height);
+        
+        ctx.save();
+        ctx.translate(225, 300);
+        let scale = 1 + Math.sin(Date.now() / 120) * 0.06;
+        ctx.scale(scale, scale);
+        ctx.fillStyle = '#ff4757';
+        ctx.font = 'bold 52px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText("YOU WON!!!", 0, 0);
+        ctx.restore();
+
+        ctx.fillStyle = '#111';
+        ctx.font = 'bold 18px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(`Target reached successfully!`, 225, 390);
+        ctx.textAlign = 'left';
+
+        drawButtons(buttons.backOnly);
+    }
+    ctx.restore();
+}
+
+function drawTitle(titleText) {
+    ctx.fillStyle = '#ff4757';
+    ctx.font = 'bold 40px sans-serif';
+    ctx.textAlign = 'center';
+    
+    ctx.fillStyle = '#ffffff';
+    let lines = titleText.split('\n');
+    if(lines.length > 1) {
+        ctx.fillText(lines[0], 227, 122);
+        ctx.fillText(lines[1], 227, 167);
+        ctx.fillStyle = '#ff4757';
+        ctx.fillText(lines[0], 225, 120);
+        ctx.fillText(lines[1], 225, 165);
+    } else {
+        ctx.fillText(titleText, 227, 142);
+        ctx.fillStyle = '#ff4757';
+        ctx.fillText(titleText, 225, 140);
+    }
+    ctx.textAlign = 'left';
+}
+
+function drawButtons(btnGroup) {
+    btnGroup.forEach(btn => {
+        ctx.fillStyle = btn.color || '#2f3542';
+        ctx.fillRect(btn.x, btn.y, btn.w, btn.h);
+        
+        ctx.strokeStyle = '#111111';
+        ctx.lineWidth = 3;
+        ctx.strokeRect(btn.x, btn.y, btn.w, btn.h);
+        
+        ctx.fillStyle = btn.textColor || '#ffffff';
+        ctx.font = 'bold 16px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(btn.text, btn.x + btn.w/2, btn.y + btn.h/2 + 6);
+        ctx.textAlign = 'left';
+    });
+}
+
+function drawGameplayUI() {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(15, 15, 420, 75);
+    ctx.strokeStyle = '#111';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(15, 15, 420, 75);
+
+    ctx.fillStyle = '#111';
+    ctx.font = 'bold 20px sans-serif';
+    ctx.fillText(`SCORE: ${score} / ${targetGoal}`, 30, 48);
+    ctx.font = '12px sans-serif';
+    ctx.fillText(`MODE: ${difficulty.toUpperCase()}`, 30, 72);
+
+    for (let i = 0; i < 3; i++) {
+        ctx.font = '24px sans-serif';
+        ctx.fillText(i < lives ? '❤️' : '🖤', 320 + (i * 35), 58);
+    }
+
+    ctx.strokeStyle = '#111111';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(0, 600);
+    ctx.lineTo(450, 600);
+    ctx.stroke();
+}
+
+function drawStickman() {
+    let dropY = stickman.sitUpProgress * 80; 
+    let currentHeadY = stickman.y - 110 + dropY;
+    let shoulderY = stickman.y - 75 + dropY;
+    
+    let pelvisY = stickman.y + (stickman.sitUpProgress * 25);
+
+    let leftFootX = stickman.x - 25;
+    let rightFootX = stickman.x + 25;
+    let feetFloorY = stickman.y + 70;
+
+    let kneeBendOffset = stickman.sitUpProgress * 30; 
+    let leftKneeX = (stickman.x + leftFootX) / 2 - kneeBendOffset;
+    let rightKneeX = (stickman.x + rightFootX) / 2 + kneeBendOffset;
+    let kneeY = (pelvisY + feetFloorY) / 2 - (stickman.sitUpProgress * 15);
+
+    ctx.strokeStyle = '#1e272e';
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    ctx.beginPath();
+    ctx.moveTo(stickman.x, shoulderY);
+    ctx.lineTo(stickman.x, pelvisY);
+    
+    ctx.moveTo(stickman.x, pelvisY);
+    ctx.lineTo(leftKneeX, kneeY);
+    ctx.lineTo(leftFootX, feetFloorY);
+
+    ctx.moveTo(stickman.x, pelvisY);
+    ctx.lineTo(rightKneeX, kneeY);
+    ctx.lineTo(rightFootX, feetFloorY);
+    ctx.stroke();
+
+    ctx.lineWidth = 8; 
+    ctx.strokeStyle = '#1e272e';
+
+    ctx.beginPath();
+    ctx.moveTo(stickman.x, shoulderY + 10);
+    ctx.lineTo(stickman.x - 65, shoulderY - 15); 
+    ctx.lineTo(stickman.x - 46, currentHeadY + 5);
+
+    ctx.moveTo(stickman.x, shoulderY + 10);
+    ctx.lineTo(stickman.x + 65, shoulderY - 15);
+    ctx.lineTo(stickman.x + 46, currentHeadY + 5);
+    ctx.stroke();
+
+    let imageToUse = stickman.isHitVisual ? imgHit : imgIdle;
+    let faceSize = 105; 
+
+    if (imageToUse.complete) {
+        ctx.save();
+        ctx.drawImage(
+            imageToUse, 
+            stickman.x - faceSize / 2, 
+            currentHeadY - faceSize / 2, 
+            faceSize, 
+            faceSize
+        );
+        ctx.restore();
+    } else {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(stickman.x, currentHeadY, stickman.headRadius, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    ctx.save();
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#1e272e';
+    ctx.lineWidth = 3;
+    
+    ctx.beginPath();
+    ctx.arc(stickman.x - 46, currentHeadY + 5, 13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    
+    ctx.beginPath();
+    ctx.arc(stickman.x + 46, currentHeadY + 5, 13, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+}
+
+function drawPunchGlove() {
+    if (!punchGlove.active) return;
+
+    let t = punchGlove.timer / punchGlove.maxTime;
+    let currentScale = 3.5 - (t * 2.2);
+
+    ctx.save();
+    ctx.translate(punchGlove.x, punchGlove.y);
+    ctx.scale(currentScale, currentScale);
+
+    ctx.fillStyle = '#ff4757';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.5;
+
+    ctx.beginPath();
+    ctx.arc(0, 0, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(-7, -3, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-10, 9, 20, 5);
+    ctx.restore();
+}
+
+function loop() {
+    update();
+    draw();
+    requestAnimationFrame(loop);
+}
+
+loop();
+</script>
+
+</body>
+</html>
